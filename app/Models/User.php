@@ -22,6 +22,9 @@ class User extends Authenticatable
     public const DEPT_QUALITY_CONTROL   = 'Quality Control';
     public const DEPT_QUALITY_ASSURANCE = 'Quality Assurance';
 
+    /** Finance collects the PRFs of delivered orders, one by one or in bulk. */
+    public const DEPT_FINANCE = 'Finance';
+
     /**
      * Departments that only work on pickups. They have no access to New Order,
      * Order History, order details or Blocked Dates. Their admins can still
@@ -68,6 +71,13 @@ class User extends Authenticatable
     public function canAccessOrders(): bool
     {
         return !$this->isPickupOnly();
+    }
+
+    /** Bulk PRF on Order History: Finance, plus superadmin for support. */
+    public function canBulkPrintPrf(): bool
+    {
+        return $this->role === 'superadmin'
+            || $this->isDepartment(self::DEPT_FINANCE);
     }
 
     /** Customer pages: everyone, except users (not admins) in a pickup-only department. */

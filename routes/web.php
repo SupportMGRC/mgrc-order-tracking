@@ -123,6 +123,11 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/orders/{order}/prf', [PRFController::class, 'show'])->name('orders.prf');
         Route::get('/orders/{order}/prf/print', [PRFController::class, 'print'])->name('orders.prf.print');
 
+        // Bulk PRF - every delivered order in a period on one printable page.
+        // Finance and superadmin only, checked in PRFController.
+        Route::get('/orderhistory/prf-bulk', [PRFController::class, 'bulk'])->name('orders.prf.bulk');
+        Route::get('/orderhistory/prf-bulk/summary', [PRFController::class, 'bulkSummary'])->name('orders.prf.bulk.summary');
+
         // COA routes. A COA belongs to an order LINE (order_product.id), not
         // to a product: the same product can be on one order more than once,
         // for different patients, and each line has its own certificate.

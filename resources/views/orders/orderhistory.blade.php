@@ -18,6 +18,9 @@
         </div>
     </div>
     <!-- end page title -->
+    @if(session('error'))
+        <div class="alert alert-danger" role="alert">{{ session('error') }}</div>
+    @endif
     <div class="row">
         <div class="col-lg-12">
             <div class="card" id="orderList">
@@ -26,6 +29,13 @@
                         <div class="col-sm">
                             <h5 class="card-title mb-0">Order History</h5>
                         </div>
+                        @if(Auth::user()->canBulkPrintPrf())
+                        <div class="col-auto">
+                            <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#bulkPrfModal">
+                                <i class="ri-file-copy-2-line align-bottom me-1"></i> Bulk PRF
+                            </button>
+                        </div>
+                        @endif
                         {{-- <div class="col-sm-auto">
                             <div class="d-flex gap-1 flex-wrap">
                                 <button type="button" class="btn btn-primary add-btn" data-bs-toggle="modal"
@@ -584,6 +594,10 @@
         <!--end col-->
     </div>
     <!--end row-->
+
+    @if(Auth::user()->canBulkPrintPrf())
+        @include('orders.partials.bulk-prf-modal')
+    @endif
 @endsection
 
 @section('script')
