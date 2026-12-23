@@ -93,7 +93,9 @@ Route::middleware(['auth'])->group(function () {
         // Paths avoid /orders and /orders/{id}: a GET to those returned a 405
         // "method not allowed" debug page instead of a plain 404.
         Route::post('/orders/store', [OrderController::class, 'store'])->name('orders.store');
-        Route::delete('/orders/{order}/delete', [OrderController::class, 'destroy'])->name('orders.destroy');
+        // Superadmin only. Hiding the button is not enough: without this check any
+        // user with order access could delete an order by sending the request.
+        Route::delete('/orders/{order}/delete', [OrderController::class, 'destroy'])->name('orders.destroy')->middleware('role:superadmin');
         Route::post('/orders/{order}/batch', [OrderController::class, 'updateBatch'])->name('orders.batch');
         Route::post('/orders/{order}/delivery', [OrderController::class, 'updateDelivery'])->name('orders.delivery')->middleware('department.permission:mark-delivered');
         Route::get('/orders/{order}/batch/edit', [OrderController::class, 'editBatchInfo'])->name('orders.batch.edit');

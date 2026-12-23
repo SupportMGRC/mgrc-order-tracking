@@ -630,7 +630,7 @@
                 button.addEventListener('click', function() {
                     const orderId = this.getAttribute('data-order-id');
                     // Use the correct route for deleting orders
-                    deleteForm.action = deleteRouteBase + '/' + orderId;
+                    deleteForm.action = deleteRouteBase + '/' + orderId + '/delete';
                 });
             });
 
