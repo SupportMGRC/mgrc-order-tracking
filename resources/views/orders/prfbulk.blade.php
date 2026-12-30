@@ -21,7 +21,7 @@
         <div>
             <h5 class="mb-1">{{ $period }}</h5>
             <div class="text-muted">
-                {{ $orders->count() }} delivered {{ \Illuminate\Support\Str::plural('order', $orders->count()) }}, by {{ $fieldLabel }}
+                {{ $orders->count() }} {{ \Illuminate\Support\Str::plural('order', $orders->count()) }}, by {{ $fieldLabel }}
             </div>
         </div>
         @if($orders->isNotEmpty())
@@ -43,7 +43,7 @@
     </div>
 @empty
     <div class="card">
-        <div class="card-body text-center text-muted py-5">No delivered orders in this period.</div>
+        <div class="card-body text-center text-muted py-5">No orders to include in this period.</div>
     </div>
 @endforelse
 

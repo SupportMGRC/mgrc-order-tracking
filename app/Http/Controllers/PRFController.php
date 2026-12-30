@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -20,15 +21,28 @@ class PRFController extends Controller
     ];
 
     /**
-     * Dates a bulk period can be based on. Same choices as the Order History
-     * filter. The first one is the default: marking an order delivered sets
-     * pickup_delivery_date to the actual delivery date.
+     * Dates a bulk period can be based on. The first one is the default.
+     *
+     * Delivery Date is not a column. It reads pickup_delivery_date, like Reach
+     * Client Date, but also takes orders that were sent out and never marked
+     * delivered. See reportOrders().
      */
     public const BULK_DATE_FIELDS = [
+        'delivery_date'        => 'Delivery Date',
         'pickup_delivery_date' => 'Reach Client Date',
         'order_date'           => 'Order Date',
         'collection_date'      => 'Collection Date',
     ];
+
+    /**
+     * How testing entries are recognised. "test" or "testing" must stand as
+     * its own word, with or without a number: Test, test2, Testing 01.
+     *
+     * Products and patients must start with it, so real products such as
+     * "NK Immunophenotyping test" stay in the report.
+     */
+    private const TEST_CUSTOMER_PATTERN = '(^|[^a-z])test(ing)?([^a-z]|$)';
+    private const TEST_LINE_PATTERN = '^[^a-z]*test(ing)?([^a-z]|$)';
 
     /**
      * Most PRFs on one bulk page. Every form carries a signature image, so a
@@ -39,7 +53,7 @@ class PRFController extends Controller
     /**
      * Display the PRF for printing based on order ID
      */
-    public function show($id)
+    public function show(string $id)
     {
         $order = Order::with(['customer', 'user', 'products'])->findOrFail($id);
 
@@ -62,7 +76,7 @@ class PRFController extends Controller
     /**
      * Print the PRF for a specific order
      */
-    public function print($id)
+    public function print(string $id)
     {
         return $this->show($id);
     }
@@ -75,28 +89,44 @@ class PRFController extends Controller
         $this->authorizeBulk();
         [$field, $from, $to] = $this->bulkPeriod($request);
 
-        $unsigned = $this->ordersInPeriod($field, $from, $to, 'delivered')
+        $column = $this->dateColumn($field);
+
+        $unsigned = $this->reportOrders($field, $from, $to)
             ->where(function ($q) {
                 $q->whereNull('signature_data')->orWhere('signature_data', '');
             })
-            ->orderBy($field)
+            ->orderBy($column)
+            ->orderBy('id')
+            ->pluck('id');
+
+        $testing = $this->includedOrders($field, $from, $to)
+            ->where(fn ($q) => $this->onlyTesting($q))
+            ->orderBy($column)
             ->orderBy('id')
             ->pluck('id');
 
         // Ready orders whose date has already come: most likely sent out but
-        // never marked delivered. Dates still ahead are not a gap.
+        // never marked delivered. Dates still ahead are not a gap. Delivery
+        // Date already includes them, so there is nothing to report.
         $readyTo = $to->copy()->min(Carbon::today());
-        $readyCount = $this->ordersInPeriod($field, $from, $readyTo, 'ready')->count();
+        $readyCount = $field === 'delivery_date'
+            ? 0
+            : $this->ordersInPeriod($column, $from, $readyTo)
+                ->where('status', 'ready')
+                ->whereNot(fn ($q) => $this->onlyTesting($q))
+                ->count();
 
         return response()->json([
-            'delivered'    => $this->ordersInPeriod($field, $from, $to, 'delivered')->count(),
+            'included'     => $this->reportOrders($field, $from, $to)->count(),
             'limit'        => self::BULK_LIMIT,
             'unsigned'     => $unsigned->count(),
             'unsigned_ids' => $unsigned->take(10)->values(),
+            'testing'      => $testing->count(),
+            'testing_ids'  => $testing->take(10)->values(),
             'ready'        => $readyCount,
             'ready_url'    => route('orderhistory', [
                 'status'     => 'ready',
-                'date_field' => $field,
+                'date_field' => $column,
                 'date_range' => 'custom',
                 'date_from'  => $from->toDateString(),
                 'date_to'    => $readyTo->toDateString(),
@@ -105,7 +135,7 @@ class PRFController extends Controller
     }
 
     /**
-     * Every delivered order in the period, one PRF per page, ready to print
+     * Every order in the report, one PRF per page, ready to print
      * or save as a single PDF.
      */
     public function bulk(Request $request)
@@ -113,16 +143,16 @@ class PRFController extends Controller
         $this->authorizeBulk();
         [$field, $from, $to] = $this->bulkPeriod($request);
 
-        $total = $this->ordersInPeriod($field, $from, $to, 'delivered')->count();
+        $total = $this->reportOrders($field, $from, $to)->count();
 
         if ($total > self::BULK_LIMIT) {
             return redirect()->route('orderhistory')
-                ->with('error', "This period has {$total} delivered orders. Please choose a shorter one, up to " . self::BULK_LIMIT . ' orders.');
+                ->with('error', "This period has {$total} orders. Please choose a shorter one, up to " . self::BULK_LIMIT . ' orders.');
         }
 
-        $orders = $this->ordersInPeriod($field, $from, $to, 'delivered')
+        $orders = $this->reportOrders($field, $from, $to)
             ->with(['customer', 'user', 'products'])
-            ->orderBy($field)
+            ->orderBy($this->dateColumn($field))
             ->orderBy('id')
             ->get();
 
@@ -181,13 +211,66 @@ class PRFController extends Controller
         return [$field, Carbon::parse($data['date_from']), Carbon::parse($data['date_to'])];
     }
 
-    /** $field is always one of BULK_DATE_FIELDS, validated in bulkPeriod(). */
-    private function ordersInPeriod(string $field, Carbon $from, Carbon $to, string $status)
+    /** The orders column behind a BULK_DATE_FIELDS choice. */
+    private function dateColumn(string $field): string
+    {
+        return $field === 'delivery_date' ? 'pickup_delivery_date' : $field;
+    }
+
+    /** Orders that go into the report: included by status, testing left out. */
+    private function reportOrders(string $field, Carbon $from, Carbon $to)
+    {
+        return $this->includedOrders($field, $from, $to)
+            ->whereNot(fn ($q) => $this->onlyTesting($q));
+    }
+
+    /**
+     * Delivered orders in the period. By Delivery Date, Ready orders dated
+     * before today count as delivered too, because the status is often not
+     * updated after the order goes out. Today's Ready orders may still be on
+     * the way, so they wait until tomorrow or until marked delivered.
+     */
+    private function includedOrders(string $field, Carbon $from, Carbon $to)
+    {
+        return $this->ordersInPeriod($this->dateColumn($field), $from, $to)
+            ->where(function ($q) use ($field) {
+                $q->where('status', 'delivered');
+
+                if ($field === 'delivery_date') {
+                    $q->orWhere(function ($ready) {
+                        $ready->where('status', 'ready')
+                            ->whereDate('pickup_delivery_date', '<', Carbon::today()->toDateString());
+                    });
+                }
+            });
+    }
+
+    /**
+     * Limit the query to testing orders: the customer is a testing entry, or
+     * every product line is one, by product name or patient name. An order
+     * with at least one real line is a real order.
+     */
+    private function onlyTesting(Builder $query): void
+    {
+        $isTestLine = "(LOWER(products.name) REGEXP ? OR LOWER(COALESCE(order_product.patient_name, '')) REGEXP ?)";
+        $linePatterns = [self::TEST_LINE_PATTERN, self::TEST_LINE_PATTERN];
+
+        $query->whereHas('customer', function ($q) {
+            $q->whereRaw('LOWER(customers.name) REGEXP ?', [self::TEST_CUSTOMER_PATTERN]);
+        })->orWhere(function ($q) use ($isTestLine, $linePatterns) {
+            $q->whereHas('products')
+                ->whereDoesntHave('products', function ($line) use ($isTestLine, $linePatterns) {
+                    $line->whereRaw("NOT {$isTestLine}", $linePatterns);
+                });
+        });
+    }
+
+    /** $column always comes from dateColumn(), never from the request. */
+    private function ordersInPeriod(string $column, Carbon $from, Carbon $to)
     {
         return Order::query()
-            ->where('status', $status)
-            ->whereDate($field, '>=', $from->toDateString())
-            ->whereDate($field, '<=', $to->toDateString());
+            ->whereDate($column, '>=', $from->toDateString())
+            ->whereDate($column, '<=', $to->toDateString());
     }
 
     /**

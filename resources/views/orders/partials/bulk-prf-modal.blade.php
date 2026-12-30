@@ -124,26 +124,34 @@ document.addEventListener('DOMContentLoaded', function () {
         return count + (count === 1 ? ' order' : ' orders');
     }
 
+    // PRF links for the first few order IDs, then how many more there are.
+    function orderLinks(div, ids, total) {
+        ids.forEach(function (id, i) {
+            if (i > 0) div.append(', ');
+            div.append(link('#' + id, PRF_URL.replace('__ID__', id)));
+        });
+        if (total > ids.length) {
+            div.append(' and ' + (total - ids.length) + ' more');
+        }
+    }
+
     function show(data) {
         summary.replaceChildren();
 
-        if (data.delivered === 0) {
-            line('light', 'No delivered orders in this period.');
-        } else if (data.delivered > data.limit) {
-            line('danger', data.delivered + ' delivered orders. Please choose a shorter period, up to ' + data.limit + ' orders.');
+        if (data.included === 0) {
+            line('light', 'No orders to include in this period.');
+        } else if (data.included > data.limit) {
+            line('danger', orders(data.included) + '. Please choose a shorter period, up to ' + data.limit + ' orders.');
         } else {
-            line('success', data.delivered + ' delivered ' + (data.delivered === 1 ? 'order' : 'orders') + ' will be included.');
+            line('success', orders(data.included) + ' will be included.');
         }
 
         if (data.unsigned > 0) {
-            const div = line('warning', orders(data.unsigned) + ' without a collection signature: ');
-            data.unsigned_ids.forEach(function (id, i) {
-                if (i > 0) div.append(', ');
-                div.append(link('#' + id, PRF_URL.replace('__ID__', id)));
-            });
-            if (data.unsigned > data.unsigned_ids.length) {
-                div.append(' and ' + (data.unsigned - data.unsigned_ids.length) + ' more');
-            }
+            orderLinks(line('warning', orders(data.unsigned) + ' without a collection signature: '), data.unsigned_ids, data.unsigned);
+        }
+
+        if (data.testing > 0) {
+            orderLinks(line('light', orders(data.testing) + ' for testing, not included: '), data.testing_ids, data.testing);
         }
 
         if (data.ready > 0) {
@@ -151,7 +159,7 @@ document.addEventListener('DOMContentLoaded', function () {
             div.append(link('View', data.ready_url));
         }
 
-        openBtn.disabled = data.delivered === 0 || data.delivered > data.limit;
+        openBtn.disabled = data.included === 0 || data.included > data.limit;
     }
 
     function refresh() {
